@@ -163,3 +163,15 @@ export function endMeeting(id) {
 
 export function assignExternalTask(taskId, identifier) { return request(`/tasks/${taskId}/external-assignments/`, { method: "POST", body: JSON.stringify({ identifier }) }); }
 export function respondExternalTaskAssignment(assignmentId, decision) { return request(`/tasks/external-assignments/${assignmentId}/respond/`, { method: "POST", body: JSON.stringify({ decision }) }); }
+
+// Selective collaboration between connected projects (Phase 7)
+export function connectProjects(projectId, targetProjectId) {
+  return request(`/projects/${projectId}/merge/`, { method: "POST", body: JSON.stringify({ target_project_id: Number(targetProjectId) }) });
+}
+export function getProjectShares(projectId) { return request(`/projects/${projectId}/shares/`); }
+export function shareProjectItem(projectId, targetProjectId, itemType, itemId) {
+  return request(`/projects/${projectId}/shares/`, { method: "POST", body: JSON.stringify({ target_project_id: Number(targetProjectId), item_type: itemType, item_id: Number(itemId) }) });
+}
+export function unshareProjectItem(projectId, itemType, shareId) {
+  return request(`/projects/${projectId}/shares/${itemType}/${shareId}/`, { method: "DELETE" });
+}

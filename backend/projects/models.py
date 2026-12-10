@@ -28,3 +28,43 @@ class Project(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ProjectConnection(models.Model):
+    """A two-way collaboration link between projects; it does not move data."""
+    project_a = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="connections_from")
+    project_b = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="connections_to")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_project_connections")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project_a", "project_b"], name="unique_project_connection")]
+
+    def save(self, *args, **kwargs):
+        if self.project_a_id and self.project_b_id and self.project_a_id > self.project_b_id:
+            self.project_a_id, self.project_b_id = self.project_b_id, self.project_a_id
+        if self.project_a_id == self.project_b_id:
+            raise ValueError("A project cannot be connected to itself.")
+        super().save(*args, **kwargs)
+
+
+class TaskShare(models.Model):
+    """Grants read access to one task from another connected project."""
+    task = models.ForeignKey("tasks.Task", on_delete=models.CASCADE, related_name="project_shares")
+    target_project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="shared_tasks")
+    shared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_task_shares")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["task", "target_project"], name="unique_task_project_share")]
+
+
+class ResourceShare(models.Model):
+    """Grants read access to one resource from another connected project."""
+    resource = models.ForeignKey("resources.Resource", on_delete=models.CASCADE, related_name="project_shares")
+    target_project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="shared_resources")
+    shared_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_resource_shares")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["resource", "target_project"], name="unique_resource_project_share")]

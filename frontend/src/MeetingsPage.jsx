@@ -84,10 +84,20 @@ function MeetingLobby() {
   </div>;
 }
 
-function VideoTile({ stream, label, muted=false, videoRef }) {
-  return <div className="video-tile">
-    {stream ? <video ref={videoRef} autoPlay playsInline muted={muted}/> : <div className="video-avatar">{(label||"?").slice(0,1).toUpperCase()}</div>}
-    <div className="video-tile-label">{label}{muted?" · You":""}</div>
+function StreamVideo({ stream, muted = false }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (ref.current && stream && ref.current.srcObject !== stream) {
+      ref.current.srcObject = stream;
+    }
+  }, [stream]);
+  return stream ? <video ref={ref} autoPlay playsInline muted={muted}/> : null;
+}
+
+function ParticipantTile({ stream, label, muted = false, presenting = false }) {
+  return <div className={`video-tile${presenting ? " is-presenting" : ""}`}>
+    {stream ? <StreamVideo stream={stream} muted={muted}/> : <div className="video-avatar">{(label || "?").slice(0,1).toUpperCase()}</div>}
+    <div className="video-tile-label">{label}{muted ? " · You" : ""}{presenting ? " · Presenting" : ""}</div>
   </div>;
 }
 
@@ -103,6 +113,7 @@ function LiveMeeting() {
   const [cameraOn,setCameraOn] = useState(true);
   const [screenSharing,setScreenSharing] = useState(false);
   const [screenShareBusy,setScreenShareBusy] = useState(false);
+  const [presenterId,setPresenterId] = useState(null);
   const [connecting,setConnecting] = useState(true);
   const [error,setError] = useState("");
   const [ending,setEnding] = useState(false);
@@ -194,6 +205,10 @@ function LiveMeeting() {
             setParticipants(current=>current.some(p=>p.id===msg.user.id)?current:[...current,msg.user]);
           } else if(msg.type==="participant_left"){
             closePeer(msg.user_id);
+          } else if(msg.type==="presentation-started"){
+            setPresenterId(msg.from_user_id);
+          } else if(msg.type==="presentation-stopped"){
+            setPresenterId(current=>current===msg.from_user_id?null:current);
           } else if(msg.type==="meeting_ended"){
             setError("The host has ended this meeting.");
             peerConnections.current.forEach(pc=>pc.close());
@@ -266,9 +281,11 @@ function LiveMeeting() {
     }
     screenStreamRef.current=null;
     screenStream.getTracks().forEach(track=>track.stop());
+    sendSignal({type:"presentation-stopped"});
+    setPresenterId(current=>current===userIdRef.current?null:current);
     setScreenSharing(false);
     if(localVideoRef.current) localVideoRef.current.srcObject=localStreamRef.current;
-  },[]);
+  },[sendSignal]);
 
   const startScreenShare=async()=>{
     if(!navigator.mediaDevices?.getDisplayMedia){
@@ -286,6 +303,8 @@ function LiveMeeting() {
       await Promise.all(senders.map(sender=>sender.replaceTrack(screenTrack)));
       if(localVideoRef.current) localVideoRef.current.srcObject=screenStream;
       setScreenSharing(true);
+      setPresenterId(userIdRef.current);
+      sendSignal({type:"presentation-started"});
       screenTrack.onended=()=>{ stopScreenShare(); };
     }catch(err){
       if(err.name!=="NotAllowedError") setError(err.message||"Unable to start screen sharing.");
@@ -315,16 +334,36 @@ function LiveMeeting() {
     <header className="live-meeting-header"><button className="meeting-back" onClick={()=>leave(false)}>← Meetings</button><div><b>{meeting?.title||"Joining meeting…"}</b><span>{meeting?.team_name||"WorkSync room"}</span></div><span className="live-indicator">● LIVE</span></header>
     {error&&<div className="meeting-error live-error">{error}</div>}
     {connecting&&!error&&<div className="meeting-connecting">Connecting to meeting room…</div>}
-    <div className="video-grid">
-      <div className="video-tile self-video">
-        {localStream&&(cameraOn||screenSharing)?<video ref={localVideoRef} autoPlay playsInline muted/>:<div className="video-avatar">{(user?.username||"Y").slice(0,1).toUpperCase()}</div>}
-        <div className="video-tile-label">{user?.first_name||user?.username||"You"} · {screenSharing?"Sharing screen":"You"}</div>
-      </div>
-      {participants.map(p=><div className="video-tile" key={p.id}>
-        {remoteStreams[p.id]?<video id={`remote-video-${p.id}`} autoPlay playsInline/>:<div className="video-avatar">{p.username.slice(0,1).toUpperCase()}</div>}
-        <div className="video-tile-label">{p.username}</div>
-      </div>)}
-    </div>
+    {(() => {
+      const selfId = user?.id;
+      const allPeople = [
+        { id: selfId, label: user?.first_name || user?.username || "You", stream: screenSharing ? screenStreamRef.current : localStream, muted: true, isSelf: true },
+        ...participants.map((person) => ({
+          id: person.id,
+          label: person.username,
+          stream: remoteStreams[person.id],
+          muted: false,
+          isSelf: false,
+        })),
+      ];
+      const presenter = allPeople.find((person) => String(person.id) === String(presenterId));
+      const gallery = presenter ? allPeople.filter((person) => String(person.id) !== String(presenter.id)) : allPeople;
+      return presenter ? (
+        <section className="meeting-stage-layout" aria-label="Meeting presentation">
+          <div className="meeting-stage-main">
+            <div className="meeting-stage-caption"><span className="stage-live-dot"/> {presenter.label} is presenting</div>
+            <ParticipantTile stream={presenter.stream} label={presenter.label} muted={presenter.muted} presenting/>
+          </div>
+          <div className="meeting-filmstrip" aria-label="Other participants">
+            {gallery.map((person) => <ParticipantTile key={person.id} stream={person.stream} label={person.label} muted={person.muted}/>)}
+          </div>
+        </section>
+      ) : (
+        <div className={`video-grid people-${Math.min(allPeople.length, 8)}`} style={{ "--meeting-people": allPeople.length }}>
+          {allPeople.map((person) => <ParticipantTile key={person.id} stream={person.stream && (person.isSelf && !cameraOn && !screenSharing ? null : person.stream)} label={person.label} muted={person.muted}/>)}
+        </div>
+      );
+    })()}
     <footer className="meeting-controls">
       <button className={`meeting-control ${micOn?"":"off"}`} onClick={toggleMic} title={micOn?"Mute microphone":"Unmute microphone"}>{micOn?<Mic/>:<MicOff/>}<span>{micOn?"Mute":"Unmute"}</span></button>
       <button className={`meeting-control ${cameraOn?"":"off"}`} onClick={toggleCamera} title={cameraOn?"Turn camera off":"Turn camera on"}>{cameraOn?<Camera/>:<CameraOff/>}<span>{cameraOn?"Camera on":"Camera off"}</span></button>

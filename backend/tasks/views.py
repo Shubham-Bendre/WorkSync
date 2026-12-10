@@ -9,6 +9,7 @@ from resources.models import Notification
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Task, TaskAssignment
+from projects.models import TaskShare
 from resources.models import ActivityLog
 from .permissions import TaskAccessPermission
 from .serializers import TaskSerializer, can_access_project, can_manage_task
@@ -22,7 +23,9 @@ class TaskViewSet(viewsets.ModelViewSet):
         user = self.request.user
         queryset = Task.objects.filter(
             Q(project__owner=user) | Q(project__team__memberships__user=user) |
-            Q(external_assignments__user=user, external_assignments__status__in=["pending", "accepted"])
+            Q(external_assignments__user=user, external_assignments__status__in=["pending", "accepted"]) |
+            Q(project_shares__target_project__owner=user) |
+            Q(project_shares__target_project__team__memberships__user=user)
         ).select_related(
             "project", "project__owner", "project__team", "assigned_to", "created_by"
         ).distinct()
@@ -34,7 +37,7 @@ class TaskViewSet(viewsets.ModelViewSet):
         assignee = params.get("assignee")
         search = params.get("search")
         if project_id:
-            queryset = queryset.filter(project_id=project_id)
+            queryset = queryset.filter(Q(project_id=project_id) | Q(project_shares__target_project_id=project_id))
         if status_value:
             queryset = queryset.filter(status=status_value)
         if priority:

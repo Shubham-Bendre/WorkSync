@@ -8,6 +8,8 @@ from projects.models import Project
 from tasks.models import Task
 from teams.models import TeamMembership
 from .models import Resource, ActivityLog, Notification
+from projects.models import ResourceShare
+from projects.sharing import can_manage_project
 from .serializers import ResourceSerializer, ActivityLogSerializer, NotificationSerializer
 
 def visible_projects(user):
@@ -17,9 +19,7 @@ class ResourcePermission(BasePermission):
     def has_object_permission(self, request, view, obj):
         if request.method in ("GET", "HEAD", "OPTIONS"):
             return True
-        return obj.added_by_id == request.user.id or bool(
-            obj.project_id and obj.project.owner_id == request.user.id
-        )
+        return obj.added_by_id == request.user.id or bool(obj.project_id and can_manage_project(request.user, obj.project))
 
 
 class ResourceViewSet(viewsets.ModelViewSet):
@@ -27,7 +27,7 @@ class ResourceViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, ResourcePermission]
     def get_queryset(self):
         projects = visible_projects(self.request.user)
-        return Resource.objects.filter(Q(project__in=projects) | Q(task__project__in=projects)).select_related("project", "task", "added_by").distinct()
+        return Resource.objects.filter(Q(project__in=projects) | Q(task__project__in=projects) | Q(project_shares__target_project__in=projects)).select_related("project", "task", "added_by").distinct()
     def perform_create(self, serializer):
         obj = serializer.save(added_by=self.request.user)
         ActivityLog.objects.create(actor=self.request.user, action="shared a resource", description=f"Shared {obj.title}", project=obj.project, task=obj.task)
@@ -43,7 +43,7 @@ class ResourceViewSet(viewsets.ModelViewSet):
         if instance.is_task_link:
             from rest_framework.exceptions import ValidationError
             raise ValidationError("This resource is synced from its task. Remove the Resource URL on the task instead.")
-        if instance.added_by_id != self.request.user.id and (not instance.project or instance.project.owner_id != self.request.user.id):
+        if instance.added_by_id != self.request.user.id and (not instance.project or not can_manage_project(self.request.user, instance.project)):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("You cannot delete this resource.")
         ActivityLog.objects.create(actor=self.request.user, action="deleted a resource", description=f"Deleted resource: {instance.title}", project=instance.project)

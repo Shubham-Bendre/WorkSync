@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Resource, ActivityLog, Notification
+from projects.sharing import can_manage_project
 
 class ResourceSerializer(serializers.ModelSerializer):
     added_by_username = serializers.CharField(source="added_by.username", read_only=True)
@@ -14,9 +15,7 @@ class ResourceSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "added_by", "added_by_username", "is_task_link", "project_name", "task_title", "created_at", "updated_at", "can_manage"]
 
     def get_can_manage(self, obj):
-        return obj.added_by_id == self.context["request"].user.id or (
-            obj.project_id and obj.project.owner_id == self.context["request"].user.id
-        )
+        return obj.added_by_id == self.context["request"].user.id or bool(obj.project_id and can_manage_project(self.context["request"].user, obj.project))
 
     def validate(self, attrs):
         project = attrs.get("project", self.instance.project if self.instance else None)

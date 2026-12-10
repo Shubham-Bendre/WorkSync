@@ -42,12 +42,14 @@ class MeetingConsumer(AsyncJsonWebsocketConsumer):
             await self.mark_left()
 
     async def receive_json(self, content, **kwargs):
-        allowed = {"offer", "answer", "ice-candidate"}
+        allowed = {"offer", "answer", "ice-candidate", "presentation-started", "presentation-stopped"}
         message_type = content.get("type")
         if message_type not in allowed:
             return
         target = content.get("target_user_id")
-        if message_type != "chat" and not await self.is_active_participant(target):
+        if message_type in {"offer", "answer", "ice-candidate"} and not await self.is_active_participant(target):
+            return
+        if message_type in {"presentation-started", "presentation-stopped"} and not await self.is_active_participant(self.user.id):
             return
         payload = {
             "type": message_type,

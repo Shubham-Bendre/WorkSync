@@ -54,11 +54,11 @@ On some systems, use `python3` instead of `python`.
 ### Option B: Clone from GitHub
 
 ```bash
-git clone YOUR_REPOSITORY_URL
+git clone https://github.com/Shubham-Bendre/WorkSync.git
 cd WorkSync
 ```
 
-Replace `YOUR_REPOSITORY_URL` with the actual repository URL.
+Replace `https://github.com/Shubham-Bendre/WorkSync.git` with the actual repository URL.
 
 The project has separate `frontend` and `backend` folders. The backend should contain `manage.py` and `requirements.txt`; the frontend should contain `package.json`.
 

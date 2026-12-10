@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, FolderKanban, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, FolderKanban, Pencil, Plus, Trash2, Users, X, Share2, Link2, ListTodo } from "lucide-react";
 import { useAuth } from "./AuthContext";
-import { createProject, deleteProject, getProjects, getTeams, updateProject } from "./services/api";
+import { createProject, deleteProject, getProjects, getTeams, updateProject, getTasks, getResources, connectProjects, getProjectShares, shareProjectItem, unshareProjectItem } from "./services/api";
 
 const emptyForm = { name: "", description: "", status: "planning", start_date: "", deadline: "", team: "" };
 const statusLabels = { planning: "Planning", active: "Active", on_hold: "On hold", completed: "Completed" };
@@ -26,6 +26,77 @@ function ProjectForm({ initial, teams, onSave, onCancel, saving, error }) {
   </form>;
 }
 
+
+function ProjectCollaborationModal({ project, projects, onClose, onChanged }) {
+  const [tasks, setTasks] = useState([]);
+  const [resources, setResources] = useState([]);
+  const [shares, setShares] = useState({ tasks: [], resources: [] });
+  const [targetId, setTargetId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const linked = project.connected_projects || [];
+  const linkedIds = new Set(linked.map((item) => String(item.id)));
+  const candidates = projects.filter((item) => item.id !== project.id);
+
+  async function refresh() {
+    setLoading(true); setError("");
+    try {
+      const [taskItems, resourceItems, shareItems] = await Promise.all([
+        getTasks({ project: project.id }), getResources(), getProjectShares(project.id),
+      ]);
+      setTasks(taskItems);
+      setResources(resourceItems.filter((item) => Number(item.project) === Number(project.id) || taskItems.some((task) => Number(task.id) === Number(item.task))));
+      setShares(shareItems);
+    } catch (e) { setError(e.message || "Could not load sharing details."); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { refresh(); }, [project.id]);
+  useEffect(() => { if (!targetId && linked.length) setTargetId(String(linked[0].id)); }, [project.id, linked.length]);
+
+  async function connect() {
+    if (!targetId) return;
+    setBusy("connect"); setError("");
+    try { await connectProjects(project.id, targetId); await onChanged(); }
+    catch (e) { setError(e.message || "Could not connect projects."); }
+    finally { setBusy(""); }
+  }
+  async function toggle(type, item, checked) {
+    if (!targetId) return;
+    const key = `${type}-${item.id}`; setBusy(key); setError("");
+    try {
+      const collection = type === "task" ? shares.tasks : shares.resources;
+      const existing = collection.find((share) => Number(share.item_id) === Number(item.id) && Number(share.target_project_id) === Number(targetId));
+      if (checked && !existing) await shareProjectItem(project.id, targetId, type, item.id);
+      if (!checked && existing) await unshareProjectItem(project.id, type, existing.id);
+      await refresh();
+    } catch (e) { setError(e.message || "Could not update sharing."); }
+    finally { setBusy(""); }
+  }
+  const targetIsLinked = linkedIds.has(String(targetId));
+  return <div className="collaboration-page">
+    <header className="projects-topbar"><Link to="/dashboard" className="brand"><span className="brand-mark">W</span>WorkSync</Link><div className="projects-top-actions"><button type="button" className="btn btn-ghost" onClick={onClose}><ArrowLeft size={15}/> Back to projects</button></div></header>
+    <main className="collaboration-content">
+      <div className="projects-breadcrumb">Workspace <span>/</span> Projects <span>/</span> Connect & share</div>
+      <div className="collaboration-page-heading"><div><div className="eyebrow">PROJECT COLLABORATION</div><h1>Connect & share</h1><p>Choose which tasks and resources {project.name} makes available to another project.</p></div></div>
+      <section className="collaboration-workspace">
+      <label>Other project<select value={targetId} onChange={(e) => setTargetId(e.target.value)}><option value="">Choose a project</option>{candidates.map((item) => <option key={item.id} value={item.id}>{item.name}{linkedIds.has(String(item.id)) ? " · Connected" : " · Not connected"}</option>)}</select></label>
+      {targetId && !targetIsLinked && <div className="collaboration-connect"><p>These projects are not connected yet. Connecting them does not move or automatically share any tasks or resources.</p><button className="btn btn-primary" onClick={connect} disabled={busy === "connect"}>{busy === "connect" ? "Connecting…" : "Connect projects"}</button></div>}
+      {targetIsLinked && <>
+        <div className="collaboration-note"><Link2 size={15}/> Connected projects. Sharing is selective; unchecked items remain private to this project.</div>
+        {loading ? <p>Loading tasks and resources…</p> : <>
+          <div className="collaboration-list"><h3><ListTodo size={16}/> Share tasks</h3>{tasks.length ? tasks.map((item) => { const checked = shares.tasks.some((share) => Number(share.item_id) === item.id && Number(share.target_project_id) === Number(targetId)); return <label className="collaboration-item" key={item.id}><input type="checkbox" checked={checked} disabled={!!busy} onChange={(e) => toggle("task", item, e.target.checked)}/><span><b>{item.title}</b><small>{item.status.replaceAll("_", " ")} · {item.priority}</small></span></label>; }) : <p className="task-form-hint">No tasks in this project.</p>}</div>
+          <div className="collaboration-list"><h3><Link2 size={16}/> Share resources</h3>{resources.length ? resources.map((item) => { const checked = shares.resources.some((share) => Number(share.item_id) === item.id && Number(share.target_project_id) === Number(targetId)); return <label className="collaboration-item" key={item.id}><input type="checkbox" checked={checked} disabled={!!busy} onChange={(e) => toggle("resource", item, e.target.checked)}/><span><b>{item.title}</b><small>{item.resource_type}</small></span></label>; }) : <p className="task-form-hint">No resources in this project.</p>}</div>
+        </>}
+      </>}
+      {error && <div className="project-error">{error}</div>}
+      <p className="collaboration-footnote">Only the item creator or a project owner/admin can grant or revoke access. Shared items stay in their original project; access is read-only unless the person already has task-update rights.</p>
+      <div className="resource-editor-actions"><button className="btn btn-ghost" onClick={onClose}>Back to projects</button></div>
+      </section>
+    </main>
+  </div>;
+}
+
 export default function ProjectsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -39,6 +110,7 @@ export default function ProjectsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [pageError, setPageError] = useState("");
+  const [collaborating, setCollaborating] = useState(null);
 
   async function loadProjects() {
     setPageError("");
@@ -84,9 +156,10 @@ export default function ProjectsPage() {
         <div className="project-card-top"><div className="project-card-icon"><FolderKanban size={19}/></div><span className={`project-status status-${project.status}`}>{statusLabels[project.status]}</span></div>
         <h2>{project.name}</h2><p className="project-description">{project.description || "No description added yet."}</p>
         <div className="project-card-meta"><span><CalendarDays size={14}/> {dateLabel(project.deadline)}</span><span><Users size={14}/> {project.team_name || "Personal project"}</span></div>
-        <div className="project-card-actions">{project.can_manage ? <><button className="btn btn-ghost" onClick={() => openEdit(project)}><Pencil size={14}/> Edit</button><button className="btn btn-ghost danger-action" onClick={() => removeProject(project)}><Trash2 size={14}/> Delete</button></> : <span className="project-readonly-note">Shared with your team · Read only</span>}</div>
+        <div className="project-card-actions"><button className="btn btn-ghost" onClick={() => setCollaborating(project)}><Share2 size={14}/> Connect / share</button>{project.can_manage ? <><button className="btn btn-ghost" onClick={() => openEdit(project)}><Pencil size={14}/> Edit</button><button className="btn btn-ghost danger-action" onClick={() => removeProject(project)}><Trash2 size={14}/> Delete</button></> : <span className="project-readonly-note">Shared with your team · Read only</span>}</div>
       </article>)}</div>}
     </main>
+    {collaborating && <ProjectCollaborationModal project={collaborating} projects={projects} onClose={() => setCollaborating(null)} onChanged={async () => { const latest = await getProjects(); setProjects(latest); setCollaborating((current) => current ? { ...current, connected_projects: latest.find((p) => p.id === current.id)?.connected_projects || [] } : null); }}/>}
     {showForm && <div className="project-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><ProjectForm key={editing?.id || "new"} initial={editing} teams={teams} onSave={saveProject} onCancel={() => setShowForm(false)} saving={saving} error={error}/></div>}
   </div>;
 }
